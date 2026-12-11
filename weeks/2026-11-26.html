@@ -151,7 +151,12 @@ h3.dayh{font:800 30px var(--font-h);font-stretch:condensed;text-transform:upperc
 .pop a:hover,.pop button.pa:hover{border-color:var(--accent)}.pop a.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
 /* tables, footer */
 table.vt{width:100%;border-collapse:collapse;font-size:13.5px}table.vt td{border-bottom:1px solid var(--soft);padding:9px 6px;vertical-align:top}
-table.vt td.c{color:var(--mute)}footer{color:var(--mute);font-size:12.5px;padding:30px 0 64px}
+table.vt td.c{color:var(--mute)}table.vt td.vt-c{white-space:nowrap}table.vt .err{color:var(--accent)}table.vt td.vt-a a{color:var(--mute)}
+.nc{font-size:13.5px;line-height:1.6;margin:8px 0}.nc .c{color:var(--mute)}.nc a{white-space:nowrap}
+.fnote{margin:14px 0 0;padding:10px 13px;border:1px solid var(--amber);border-radius:10px;background:color-mix(in srgb,var(--amber) 9%,transparent);
+ font-size:13.5px;line-height:1.5}.fnote .clear{font-size:13.5px;text-decoration:underline;text-underline-offset:3px}#results>.fnote{margin-top:26px}
+.qchip[aria-pressed=true]::after{content:"✕";font-size:10px;opacity:.55;margin-left:-2px}
+footer{color:var(--mute);font-size:12.5px;padding:30px 0 64px}
 kbd{font:11px var(--font-m);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 /* phone */
 @media (max-width:900px){
@@ -167,7 +172,8 @@ kbd{font:11px var(--font-m);border:1px solid var(--line);border-radius:4px;paddi
  .bar{background:color-mix(in srgb,var(--bg) 96%,transparent)}
  .row{grid-template-columns:1fr}.times{justify-content:flex-start;max-width:none}
  .fvenue{grid-template-columns:1fr}.fvenue .vlab{padding-top:0}
- table.vt{display:block;overflow-x:auto}table.vt td{white-space:nowrap}
+ table.vt,table.vt tbody{display:block}table.vt tr{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;border-bottom:1px solid var(--soft);padding:8px 0}
+ table.vt td{display:block;border:0;padding:2px 0}table.vt td.vt-a{grid-column:1/-1;font-size:12.5px}
  .scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:39;display:none}body.sheet .scrim{display:block}
 }
 @media (max-width:520px){.strip{grid-auto-columns:76%}.trow{grid-template-columns:70px minmax(0,1fr);gap:12px}.brand{font-size:38px}h3.dayh{font-size:26px}
@@ -199,11 +205,14 @@ kbd{font:11px var(--font-m);border:1px solid var(--line);border-radius:4px;paddi
  <aside class="filters" id="filters"></aside>
  <main>
   <div class="summary" id="summary"></div>
+  <div id="fnote"></div>
   <div id="results"></div>
   <h2 class="sec" id="coming-h">Coming up <small>highlights over the following three weeks</small></h2>
   <div id="coming"></div>
-  <h2 class="sec">Venues</h2>
+  <h2 class="sec">Venues <small>showings this week</small></h2>
   <table class="vt" id="vtable"></table>
+  <h2 class="sec" id="ncov-h">Not covered <small>cinemas in range whose sites cannot be read</small></h2>
+  <div id="ncov"></div>
   <footer id="foot"></footer>
  </main>
 </div>
@@ -278,12 +287,15 @@ const vacts = k => `<span class="vacts"><button class="vact star" data-fav="${k}
 /* ---- state, kept in the address ---- */
 const DEF = {view: "schedule", day: "", group: "venue", sort: "next", q: "", up: false, star: false, ven: [], kind: [], film: false, tod: [], dec: [], free: false};
 const SIDE = ["q", "ven", "tod", "dec"];  // filters that live in the side panel; the rest sit in the quick row
+// Starred depends on this device's stars, so it stays out of the address: in a reload, a bookmark or a shared link it
+// would hide every other venue without a word (2026-12-10: a phone showed 34 of 146 Friday showings for days).
+const DEVICE_ONLY = ["star"];
 let st = structuredClone(DEF);
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  st = structuredClone(DEF);
+  st = {...structuredClone(DEF), ...Object.fromEntries(DEVICE_ONLY.map(k => [k, st[k]]))};
   for (const [k, v] of p) {
-    if (!(k in DEF)) continue;
+    if (!(k in DEF) || DEVICE_ONLY.includes(k)) continue;
     if (Array.isArray(DEF[k])) st[k] = v ? v.split(",") : [];
     else if (typeof DEF[k] === "boolean") st[k] = v === "1";
     else if (typeof DEF[k] === "number") st[k] = +v || 0;
@@ -293,6 +305,7 @@ function readHash() {
 function writeHash() {
   const p = new URLSearchParams();
   for (const k in DEF) {
+    if (DEVICE_ONLY.includes(k)) continue;
     const v = st[k], d = DEF[k];
     if (Array.isArray(d) ? v.length : v !== d) p.set(k, Array.isArray(v) ? v.join(",") : typeof v === "boolean" ? "1" : v);
   }
@@ -320,6 +333,32 @@ const pass = (s, skip) => !HIDE.has(s.v) && Object.keys(TESTS).every(g => g === 
 const count = (skip, f) => S.reduce((n, s) => n + (dayOK(s) && pass(s, skip) && f(s) ? 1 : 0), 0);
 const isOn = g => Array.isArray(DEF[g]) ? st[g].length > 0 : st[g] !== DEF[g];
 const active = () => Object.keys(TESTS).filter(isOn).length;
+const KIND = {rep: "Repertory", new: "New releases", event: "Special events"};
+const FLABEL = {q: () => `“${st.q}”`, up: () => "Upcoming", star: () => "Starred", ven: () => "Venue picks", film: () => "On film", free: () => "Free",
+  kind: () => st.kind.map(k => KIND[k] || k).join(" + "), tod: () => "Time of day", dec: () => "Made in"};
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+// Says what the filters and hidden venues keep off the page, so a venue never just seems to be missing.
+// Upcoming is left out: its own note says "starting after", and past showings are not missing.
+function offNote(list) {
+  const shown = new Set(list.map(s => s.id));
+  const off = S.filter(s => dayOK(s) && TESTS.up(s) && !shown.has(s.id));
+  if (!off.length) return "";
+  const byV = groupBy(off, s => s.v), inList = new Set(list.map(s => s.v)), parts = [];
+  const filt = off.filter(s => !HIDE.has(s.v)), eye = [...new Set(off.filter(s => HIDE.has(s.v)).map(s => s.v))];
+  if (filt.length) {
+    const on = Object.keys(TESTS).filter(g => g !== "up" && isOn(g)).map(g => esc(FLABEL[g]()));
+    const whole = [...new Set(filt.map(s => s.v))].filter(k => !inList.has(k)).sort((a, b) => byV.get(b).length - byV.get(a).length);
+    parts.push(`<b>${on.join(" · ")}</b> ${on.length > 1 ? "are" : "is"} on, so ${plural(filt.length, "showing")} ${filt.length === 1 ? "is" : "are"} not shown`
+      + (whole.length ? `, including everything at ${whole.map(k => `${esc(V[k].name)} (${byV.get(k).length})`).join(", ")}` : "")
+      + `. <button class="clear" data-act="clear">Show everything</button>`);
+  }
+  if (eye.length) {
+    const n = eye.reduce((a, k) => a + byV.get(k).length, 0);
+    parts.push(`${plural(n, "showing")} at ${eye.length === 1 ? "a venue" : "venues"} you hid: ${eye.map(k => `${esc(V[k].name)} (${byV.get(k).length})`).join(", ")}. `
+      + `<button class="clear" data-act="showhid">Manage hidden venues</button>`);
+  }
+  return `<div class="fnote" role="status">${parts.join("<br>")}</div>`;
+}
 
 /* ---- pieces ---- */
 function badges(s, items = [s]) {
@@ -472,14 +511,18 @@ function render() {
     : st.view === "films" ? `<select id="sort" aria-label="Sort films">${[["next", "Next showing"], ["score", "Highlights first"], ["title", "Title A–Z"], ["year", "Oldest first"], ["count", "Most showings"]]
       .map(([v, l]) => `<option value="${v}"${st.sort === v ? " selected" : ""}>${l}</option>`).join("")}</select>` : "";
   const nHid = VKEYS.filter(k => HIDE.has(k)).length;
-  $("#summary").innerHTML = `<span><b>${list.length}</b> showings · ${nf} film${nf === 1 ? "" : "s"} · ${nv} venue${nv === 1 ? "" : "s"}</span>`
+  const all = S.filter(s => dayOK(s) && !HIDE.has(s.v)), na = new Set(all.map(s => s.v)).size;  // what the filters start from
+  const of = (n, t) => active() && n !== t ? ` of ${t}` : "";
+  $("#summary").innerHTML = `<span><b>${list.length}</b>${of(list.length, all.length)} showings · ${nf} film${nf === 1 ? "" : "s"} · ${nv}${of(nv, na)} venue${(of(nv, na) ? na : nv) === 1 ? "" : "s"}</span>`
     + (nHid ? `<button class="hidn" id="showhid">${nHid} hidden</button>` : "")
     + (st.up && (day === TODAY || day === "all" || st.view !== "schedule") ? `<span class="upnote">starting after ${clock(NOW)}</span>` : "")
     + pills.map(([g, v, l]) => `<button class="pill" data-g="${g}" data-val="${esc(v)}">${esc(l)}</button>`).join("")
     + (active() ? `<button class="clear" id="clearall">Clear all</button>` : "") + `<span class="spacer"></span>` + ctl;
-  $("#results").innerHTML = list.length ? (st.view === "films" ? films(list) : st.view === "venues" ? venues(list) : schedule(list))
+  const note = offNote(list);  // at the top of the listing and again at its end, where a missing venue gets noticed
+  $("#fnote").innerHTML = note;
+  $("#results").innerHTML = (list.length ? (st.view === "films" ? films(list) : st.view === "venues" ? venues(list) : schedule(list))
     : `<div class="empty">${st.up && st.view === "schedule" && day !== "all" && day < TODAY ? "Everything on this day has already screened." : "Nothing matches these filters."} `
-      + `<button class="clear" id="clearall2">Clear filters</button></div>`;
+      + `<button class="clear" id="clearall2">Clear filters</button></div>`) + (list.length ? note : "");
   const qHadFocus = document.activeElement && document.activeElement.id === "q";
   const caret = qHadFocus ? document.activeElement.selectionStart : null;
   $("#filters").innerHTML = panel();
@@ -506,11 +549,17 @@ function staticParts() {
     + its.map(s => `<div class="trow"><div class="tt">${timeBtn(s)}</div><div>${title(s)}${badges(s)}</h4>`
       + `<div class="tv"><span class="dot" style="background:${V[s.v].color}"></span><span>${esc(s.vl)}</span></div>${credits(s) ? `<div class="cred">${esc(credits(s))}</div>` : ""}</div></div>`).join("")).join("")
     || `<div class="note">Nothing flagged yet.</div>`;
+  // every covered venue with its count for the week, readable on a phone (the count used to sit off-screen there)
   $("#vtable").innerHTML = VKEYS.map(k => { const v = V[k];
-    return `<tr><td><span class="dot" style="background:${v.color}"></span> <a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.name)}</a></td>`
-      + `<td class="c">${esc(v.area)}</td><td class="c"><a href="${dirs(v)}" target="_blank" rel="noopener">${esc(v.address)}</a></td>`
-      + `<td class="c">${v.error ? "feed error this week" : v.count + " showings"}</td></tr>`; }).join("")
-    + D.notCovered.map(n => `<tr><td><a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.name)}</a></td><td class="c" colspan="3">Not listed here: ${esc(n.why)}. Check its site.</td></tr>`).join("");
+    return `<tr><td class="vt-n"><span class="dot" style="background:${v.color}"></span> <a href="${esc(v.url)}" target="_blank" rel="noopener">${esc(v.name)}</a></td>`
+      + `<td class="c vt-c">${v.error ? `<span class="err">feed error this week</span>` : v.count ? plural(v.count, "showing") : "none"}</td>`
+      + `<td class="c vt-a">${esc(v.area)} · <a href="${dirs(v)}" target="_blank" rel="noopener">${esc(v.address)}</a></td></tr>`; }).join("");
+  // cinemas in range whose sites cannot be read: one short list, apart from the venues above
+  const why = groupBy(D.notCovered, n => n.why);
+  $("#ncov-h").style.display = D.notCovered.length ? "" : "none";
+  $("#ncov").innerHTML = D.notCovered.length ? `<div class="note">Their times are not on this page; check their own sites.</div>`
+    + [...why].map(([w, ns]) => `<p class="nc"><span class="c">${esc(w.charAt(0).toUpperCase() + w.slice(1))}:</span> `
+      + ns.map(n => `<a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.name)}</a>`).join(" · ") + `</p>`).join("") : "";
   $("#foot").innerHTML = `Compiled ${esc(new Date(i.generated).toLocaleString("en-US", {weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit"}))} from the venues’ own listings. `
     + `Times can change: confirm on the venue’s page before you go.`
     + (D.archive.length ? `<br>Issues: ${D.archive.map(a => `<a href="${esc(a.href)}">${esc(dLabel(a.start, {month: "short", day: "numeric"}))}</a>`).join(" · ")}` : "");
@@ -575,11 +624,16 @@ document.addEventListener("click", e => {
   if (t.dataset.hide) { hideVenue(t.dataset.hide); return; }
   if (t.dataset.unhide) { HIDE.delete(t.dataset.unhide); savePref(); staticParts(); render(); return; }
   if (t.id === "undo") { $("#toast").hidden = true; if (undoFn) undoFn(); undoFn = null; return; }
-  if (t.id === "showhid") { if (innerWidth <= 900) document.body.classList.add("sheet"); const h = $("#hidsec"); if (h) $("#filters").scrollTo({top: h.offsetTop - 60}); return; }
+  if (t.id === "showhid" || t.dataset.act === "showhid") { if (innerWidth <= 900) document.body.classList.add("sheet"); const h = $("#hidsec"); if (h) $("#filters").scrollTo({top: h.offsetTop - 60}); return; }
   if (t.dataset.v) { st.view = t.dataset.v; render(); return; }
   if (t.dataset.g && t.closest("#group")) { st.group = t.dataset.g; render(); return; }
   if (t.dataset.day) { st.day = t.dataset.day; render(); return; }
-  if (t.id === "clearall" || t.id === "clearall2") { const keep = {view: st.view, day: st.day, group: st.group, sort: st.sort}; st = {...structuredClone(DEF), ...keep}; render(); return; }
+  if (t.id === "clearall" || t.id === "clearall2" || t.dataset.act === "clear") {
+    const keep = {view: st.view, day: st.day, group: st.group, sort: st.sort}, fromEnd = !!t.closest("#results");
+    st = {...structuredClone(DEF), ...keep}; render();
+    if (fromEnd) scrollTo({top: $("#summary").getBoundingClientRect().top + scrollY - $(".bar").offsetHeight - 8});
+    return;
+  }
   if (t.id === "theme") {
     const n = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     pick = n === sysTheme() ? null : n;  // back to the system's choice clears the override
